@@ -44,7 +44,7 @@ expense-tracker-bot/
 
 1. Клонирование репозитория
 
-git clone https://github.com/javiezxxz-oss/expense-tracker-bot
+git clone https://github.com/Wyattzxzx/expense-tracker-bot
 
 2. Переход в папку проекта
 
