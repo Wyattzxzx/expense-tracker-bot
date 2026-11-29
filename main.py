@@ -1,32 +1,211 @@
-print("Expense Tracker Bot")
-print("My first Python project!")
-
 import asyncio
 import os
 
-from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandStart, Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from dotenv import load_dotenv
 
+from database import init_db, add_expense, get_expenses
 
-# Загружаем настройки из .env
+
+# Загружаем настройки
 load_dotenv()
-
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
 
-# Создаем диспетчер
-dp = Dispatcher()
+# Создаем диспетчер с хранилищем состояний
+dp = Dispatcher(storage=MemoryStorage())
 
 
-# Обработчик команды /start
+# Состояния добавления расхода
+class ExpenseForm(StatesGroup):
+    waiting_amount = State()
+    waiting_category = State()
+    waiting_description = State()
+
+
+# Главное меню
+main_keyboard = ReplyKeyboardMarkup(
+    keyboard=[
+        [
+            KeyboardButton(text="➕ Добавить расход"),
+            KeyboardButton(text="📋 Мои расходы")
+        ]
+    ],
+    resize_keyboard=True
+)
+
+
+# Клавиатура категорий
+category_keyboard = ReplyKeyboardMarkup(
+    keyboard=[
+        [
+            KeyboardButton(text="🍔 Еда"),
+            KeyboardButton(text="🚗 Транспорт")
+        ],
+        [
+            KeyboardButton(text="🎮 Развлечения"),
+            KeyboardButton(text="🛍 Покупки")
+        ],
+        [
+            KeyboardButton(text="🏠 Другое")
+        ]
+    ],
+    resize_keyboard=True
+)
+
+
+# Команда /start
 @dp.message(CommandStart())
-async def start_handler(message: Message):
+async def start_handler(message: Message, state: FSMContext):
+    await state.clear()
+
     await message.answer(
         "Привет! 👋\n\n"
-        "Я Expense Tracker Bot — бот для учета расходов.\n\n"
-        "Скоро я помогу тебе контролировать личные финансы! 💰"
+        "Я Expense Tracker Bot.\n"
+        "Помогу тебе учитывать расходы!\n\n"
+        "Выбери действие:",
+        reply_markup=main_keyboard
+    )
+
+
+# Отмена операции
+@dp.message(Command("cancel"))
+async def cancel_handler(message: Message, state: FSMContext):
+    await state.clear()
+
+    await message.answer(
+        "Операция отменена.",
+        reply_markup=main_keyboard
+    )
+
+
+# Начало добавления расхода
+@dp.message(F.text == "➕ Добавить расход")
+async def add_expense_start(message: Message, state: FSMContext):
+    await state.set_state(ExpenseForm.waiting_amount)
+
+    await message.answer(
+        "Введи сумму расхода.\n"
+        "Например: 250 или 150.50"
+    )
+
+
+# Получение суммы
+@dp.message(ExpenseForm.waiting_amount)
+async def process_amount(message: Message, state: FSMContext):
+    try:
+        amount = float(message.text.replace(",", "."))
+
+        if amount <= 0:
+            raise ValueError
+
+    except (ValueError, AttributeError):
+        await message.answer(
+            "Неверная сумма. Введи положительное число, например 250."
+        )
+        return
+
+    await state.update_data(amount=amount)
+    await state.set_state(ExpenseForm.waiting_category)
+
+    await message.answer(
+        "Выбери категорию расхода:",
+        reply_markup=category_keyboard
+    )
+
+
+# Получение категории
+@dp.message(ExpenseForm.waiting_category)
+async def process_category(message: Message, state: FSMContext):
+    categories = [
+        "🍔 Еда",
+        "🚗 Транспорт",
+        "🎮 Развлечения",
+        "🛍 Покупки",
+        "🏠 Другое"
+    ]
+
+    if message.text not in categories:
+        await message.answer("Пожалуйста, выбери категорию кнопкой.")
+        return
+
+    await state.update_data(category=message.text)
+    await state.set_state(ExpenseForm.waiting_description)
+
+    await message.answer(
+        "Добавь комментарий к расходу.\n"
+        "Например: Обед в кафе.\n\n"
+        "Если комментарий не нужен, напиши «Пропустить»."
+    )
+
+
+# Получение комментария и сохранение расхода
+@dp.message(ExpenseForm.waiting_description)
+async def process_description(message: Message, state: FSMContext):
+    description = message.text.strip()
+
+    if not description:
+        await message.answer("Введи комментарий или напиши «Пропустить».")
+        return
+
+    if description.lower() == "пропустить":
+        description = ""
+
+    data = await state.get_data()
+
+    user_id = message.from_user.id
+    expense_id = add_expense(
+        user_id=user_id,
+        amount=data["amount"],
+        category=data["category"],
+        description=description
+    )
+
+    await state.clear()
+
+    await message.answer(
+        f"✅ Расход успешно сохранён!\n\n"
+        f"Сумма: {data['amount']:.2f}\n"
+        f"Категория: {data['category']}\n"
+        f"Комментарий: {description or 'Нет'}\n"
+        f"Номер операции: {expense_id}",
+        reply_markup=main_keyboard
+    )
+
+
+# Просмотр последних расходов
+@dp.message(F.text == "📋 Мои расходы")
+async def show_expenses(message: Message):
+    expenses = get_expenses(message.from_user.id, limit=10)
+
+    if not expenses:
+        await message.answer(
+            "У тебя пока нет расходов.",
+            reply_markup=main_keyboard
+        )
+        return
+
+    response = "📋 Твои последние расходы:\n\n"
+
+    for expense in expenses:
+        expense_id, amount, category, description, created_at = expense
+
+        response += (
+            f"#{expense_id}\n"
+            f"💰 Сумма: {amount:.2f}\n"
+            f"📁 Категория: {category}\n"
+            f"📝 Комментарий: {description or 'Нет'}\n"
+            f"📅 Дата: {created_at}\n\n"
+        )
+
+    await message.answer(
+        response,
+        reply_markup=main_keyboard
     )
 
 
@@ -34,6 +213,8 @@ async def start_handler(message: Message):
 async def main():
     if not BOT_TOKEN:
         raise ValueError("BOT_TOKEN не найден в файле .env")
+
+    init_db()
 
     bot = Bot(token=BOT_TOKEN)
 
