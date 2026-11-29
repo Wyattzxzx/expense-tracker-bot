@@ -53,3 +53,53 @@ def get_expenses(user_id, limit=10):
         )
 
         return cursor.fetchall()
+
+# Получение общей статистики расходов
+def get_expense_stats(user_id):
+    with sqlite3.connect(DB_PATH) as conn:
+
+        # Количество операций и общая сумма
+        cursor = conn.execute(
+            """
+            SELECT COUNT(*), COALESCE(SUM(amount), 0)
+            FROM expenses
+            WHERE user_id = ?
+            """,
+            (user_id,)
+        )
+
+        count, total = cursor.fetchone()
+
+        # Суммы расходов по категориям
+        cursor = conn.execute(
+            """
+            SELECT category, SUM(amount)
+            FROM expenses
+            WHERE user_id = ?
+            GROUP BY category
+            ORDER BY SUM(amount) DESC
+            """,
+            (user_id,)
+        )
+
+        categories = cursor.fetchall()
+
+    return count, total, categories
+
+
+# Получение самой затратной категории
+def get_top_category(user_id):
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            """
+            SELECT category, SUM(amount)
+            FROM expenses
+            WHERE user_id = ?
+            GROUP BY category
+            ORDER BY SUM(amount) DESC
+            LIMIT 1
+            """,
+            (user_id,)
+        )
+
+        return cursor.fetchone()

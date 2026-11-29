@@ -9,7 +9,13 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from dotenv import load_dotenv
 
-from database import init_db, add_expense, get_expenses
+from database import (
+    init_db,
+    add_expense,
+    get_expenses,
+    get_expense_stats,
+    get_top_category
+)
 
 
 # Загружаем настройки
@@ -83,6 +89,39 @@ async def cancel_handler(message: Message, state: FSMContext):
         reply_markup=main_keyboard
     )
 
+# Просмотр статистики расходов
+@dp.message(Command("stats"))
+async def show_stats(message: Message):
+    user_id = message.from_user.id
+
+    count, total, categories = get_expense_stats(user_id)
+
+    if count == 0:
+        await message.answer(
+            "📊 У тебя пока нет расходов.\n"
+            "Сначала добавь свою первую операцию!"
+        )
+        return
+
+    response = (
+        "📊 Твоя статистика расходов\n\n"
+        f"💰 Всего потрачено: {total:.2f}\n"
+        f"🧾 Количество операций: {count}\n\n"
+        "📁 Расходы по категориям:\n"
+    )
+
+    for category, amount in categories:
+        response += f"\n{category}: {amount:.2f}"
+
+    top_category = get_top_category(user_id)
+
+    if top_category:
+        response += (
+            "\n\n🏆 Самая затратная категория:\n"
+            f"{top_category[0]} — {top_category[1]:.2f}"
+        )
+
+    await message.answer(response)
 
 # Начало добавления расхода
 @dp.message(F.text == "➕ Добавить расход")
