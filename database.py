@@ -1,6 +1,6 @@
 import sqlite3
 from pathlib import Path
-
+from datetime import date
 
 # Путь к файлу базы данных
 DB_PATH = Path(__file__).resolve().parent / "expenses.db"
@@ -100,6 +100,49 @@ def get_top_category(user_id):
             LIMIT 1
             """,
             (user_id,)
+        )
+
+        return cursor.fetchone()
+
+# Удаление последнего расхода пользователя
+def delete_last_expense(user_id):
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            """
+            SELECT id, amount, category
+            FROM expenses
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id,)
+        )
+
+        expense = cursor.fetchone()
+
+        if expense is None:
+            return None
+
+        conn.execute(
+            "DELETE FROM expenses WHERE id = ? AND user_id = ?",
+            (expense[0], user_id)
+        )
+
+        return expense
+
+from datetime import date
+
+# Статистика расходов за период
+def get_period_stats(user_id, start_date):
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            """
+            SELECT COUNT(*), COALESCE(SUM(amount), 0)
+            FROM expenses
+            WHERE user_id = ?
+            AND date(created_at) >= date(?)
+            """,
+            (user_id, start_date)
         )
 
         return cursor.fetchone()

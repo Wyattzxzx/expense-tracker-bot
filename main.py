@@ -8,15 +8,17 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from dotenv import load_dotenv
+from datetime import date, timedelta
 
 from database import (
     init_db,
     add_expense,
     get_expenses,
     get_expense_stats,
-    get_top_category
+    get_top_category,
+    delete_last_expense,
+    get_period_stats
 )
-
 
 # Загружаем настройки
 load_dotenv()
@@ -122,6 +124,59 @@ async def show_stats(message: Message):
         )
 
     await message.answer(response)
+
+# Удаление последнего расхода
+@dp.message(Command("delete"))
+async def delete_expense_handler(message: Message):
+    user_id = message.from_user.id
+
+    expense = delete_last_expense(user_id)
+
+    if expense is None:
+        await message.answer(
+            "У тебя пока нет расходов для удаления."
+        )
+        return
+
+    expense_id, amount, category = expense
+
+    await message.answer(
+        "✅ Последний расход удалён!\n\n"
+        f"💰 Сумма: {amount:.2f}\n"
+        f"📁 Категория: {category}"
+    )
+
+# Расходы за сегодня
+@dp.message(Command("today"))
+async def today_stats(message: Message):
+    user_id = message.from_user.id
+
+    count, total = get_period_stats(
+        user_id,
+        date.today().isoformat()
+    )
+
+    await message.answer(
+        "📅 Расходы за сегодня\n\n"
+        f"Операций: {count}\n"
+        f"Потрачено: {total:.2f}"
+    )
+
+
+# Расходы за текущий месяц
+@dp.message(Command("month"))
+async def month_stats(message: Message):
+    user_id = message.from_user.id
+
+    first_day = date.today().replace(day=1).isoformat()
+
+    count, total = get_period_stats(user_id, first_day)
+
+    await message.answer(
+        "📊 Расходы за месяц\n\n"
+        f"Операций: {count}\n"
+        f"Потрачено: {total:.2f}"
+    )
 
 # Начало добавления расхода
 @dp.message(F.text == "➕ Добавить расход")
